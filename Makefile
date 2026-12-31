@@ -44,8 +44,11 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
 	$(Q)$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 run: $(TARGET)
-	./$(TARGET) -p $(PORT) $(SITE)
+	./$(TARGET) -p $(PORT) 
 
+test: $(TARGET)
+	./$(TARGET) -p $(PORT) $(SITE)
+	
 clean:
 	rm -rf $(BUILD_DIR)
 
