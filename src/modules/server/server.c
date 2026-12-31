@@ -14,6 +14,7 @@
 #define MAX_MD (2 * 1024 * 1024)
 #define REQUEST_TIMEOUT 30
 #define HLJS_CDN "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.2"
+#define KATEX_CDN "https://cdn.jsdelivr.net/npm/katex@0.19.1/dist"
 
 static char g_root[PLAT_PATH_MAX];
 static size_t g_rootlen;
@@ -49,19 +50,27 @@ static const char *hljs_base(void) {
   return (plat_stat(p, &st) == 0 && st.is_file) ? "/hljs" : HLJS_CDN;
 }
 
-static void begin_page(Buf *o, const char *title, const char *hljs) {
-  page_begin(o, title, user_css_exists(), hljs);
+static const char *katex_base(void) {
+  char p[PLAT_PATH_MAX + 32];
+  PlatStat st;
+  snprintf(p, sizeof p, "%.*s/katex/katex.min.js", (int)g_rootlen, g_root);
+  return (plat_stat(p, &st) == 0 && st.is_file) ? "/katex" : KATEX_CDN;
+}
+
+static void begin_page(Buf *o, const char *title, const char *hljs,
+                       const char *katex) {
+  page_begin(o, title, user_css_exists(), hljs, katex);
 }
 
 static void send_error(sock_t fd, int code, const char *extra, int head) {
   Buf b = {0};
   char t[64];
   snprintf(t, sizeof t, "%d %s", code, reason_of(code));
-  begin_page(&b, t, NULL);
+  begin_page(&b, t, NULL, NULL);
   buf_printf(
       &b, "<h1>%d %s</h1>\n<p><a href=\"/\">&larr; Back to the start</a></p>\n",
       code, reason_of(code));
-  page_end(&b, NULL);
+  page_end(&b, NULL, NULL);
   send_body(fd, code, "text/html; charset=utf-8", extra, b.d, b.len, head);
   free(b.d);
 }
@@ -104,10 +113,12 @@ static void serve_file(sock_t fd, const char *path, int head, int raw) {
     md_render(text, &body, title, sizeof title);
     int has_code = body.d && strstr(body.d, "<code class=\"language-") != NULL;
     const char *hl = has_code ? hljs_base() : NULL;
-    begin_page(&page, title[0] ? title : basename_of(path), hl);
+    int has_math = body.d && strstr(body.d, "class=\"math ") != NULL;
+    const char *kx = has_math ? katex_base() : NULL;
+    begin_page(&page, title[0] ? title : basename_of(path), hl, kx);
     if (body.d)
       buf_putn(&page, body.d, body.len);
-    page_end(&page, hl);
+    page_end(&page, hl, kx);
     send_body(fd, 200, "text/html; charset=utf-8", NULL, page.d, page.len,
               head);
     free(text);
@@ -165,7 +176,7 @@ static void serve_dir(sock_t fd, const char *path, const char *urlpath,
   Buf b = {0};
   char title[PLAT_PATH_MAX];
   snprintf(title, sizeof title, "Index of %s", urlpath);
-  begin_page(&b, title, NULL);
+  begin_page(&b, title, NULL, NULL);
   buf_puts(&b, "<h1>Index of ");
   esc(&b, urlpath);
   buf_puts(&b, "</h1>\n<ul class=\"dir-list\">\n");
@@ -185,7 +196,7 @@ static void serve_dir(sock_t fd, const char *path, const char *urlpath,
   }
   free(E.v);
   buf_puts(&b, "</ul>\n");
-  page_end(&b, NULL);
+  page_end(&b, NULL, NULL);
   send_body(fd, 200, "text/html; charset=utf-8", NULL, b.d, b.len, head);
   free(b.d);
 }

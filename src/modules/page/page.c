@@ -32,17 +32,20 @@ static const char DEFAULT_CSS[] =
     "[align=center]{text-align:center}[align=right]{text-align:right}[align=left]{text-align:left}\n"
     "summary{cursor:pointer}\n"
     "pre code.hljs{background:transparent;padding:0}\n"
+    ".math.display{display:block;overflow-x:auto;overflow-y:hidden;margin:0 0 16px}\n"
+    ".math .katex-display{margin:0}\n"
     ".dir-list{list-style:none;padding-left:0}.dir-list li{padding:2px 0}\n";
 
 const char *page_css(void) { return DEFAULT_CSS; }
 
-void page_begin(Buf *o, const char *title, int user_css, const char *hljs_base) {
+void page_begin(Buf *o, const char *title, int user_css, const char *hljs_base,
+                const char *katex_base) {
     buf_puts(o,
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
     esc(o, title);
     buf_puts(o, "</title>\n");
-    /* The highlight.js theme goes BEFORE our stylesheet so our rules win ties. */
+    
     if (hljs_base) {
         buf_puts(o, "<link rel=\"stylesheet\" media=\"(prefers-color-scheme: light)\" href=\"");
         esc(o, hljs_base);
@@ -50,13 +53,34 @@ void page_begin(Buf *o, const char *title, int user_css, const char *hljs_base) 
         esc(o, hljs_base);
         buf_puts(o, "/styles/github-dark.min.css\">\n");
     }
+    if (katex_base) {
+        buf_puts(o, "<link rel=\"stylesheet\" href=\"");
+        esc(o, katex_base);
+        buf_puts(o, "/katex.min.css\">\n");
+    }
     buf_puts(o, "<link rel=\"stylesheet\" href=\"/_mdserve/style.css\">\n");
     if (user_css) buf_puts(o, "<link rel=\"stylesheet\" href=\"/style.css\">\n");
     buf_puts(o, "</head>\n<body>\n<main class=\"markdown-body\">\n");
 }
 
-void page_end(Buf *o, const char *hljs_base) {
+void page_end(Buf *o, const char *hljs_base, const char *katex_base) {
     buf_puts(o, "</main>\n");
+    if (katex_base) {
+        buf_puts(o, "<script src=\"");
+        esc(o, katex_base);
+        buf_puts(o,
+            "/katex.min.js\"></script>\n"
+            "<script>\n"
+            "if (window.katex) {\n"
+            "  document.querySelectorAll('.math').forEach(function (el) {\n"
+            "    katex.render(el.textContent, el,\n"
+            "      {displayMode: el.classList.contains('display'), throwOnError: false});\n"
+            "  });\n"
+            "} else {\n"
+            "  console.warn('medicine: KaTeX did not load, showing TeX source');\n"
+            "}\n"
+            "</script>\n");
+    }
     if (hljs_base) {
         buf_puts(o, "<script src=\"");
         esc(o, hljs_base);

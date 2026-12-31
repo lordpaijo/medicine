@@ -42,6 +42,9 @@ medicine -p 8080 ./site
 
 - headings, paragraphs, **bold**, _italic_, ~~strike~~,
 - `code`, fenced code blocks, links, images (and image links, e.g. badges),
+- LaTeX math: `$inline$`, `$$display$$` and ` ```math ` fences, typeset by KaTeX
+  (loaded from jsDelivr; for offline use, put KaTeX's `dist` folder at `docroot/katex`).
+  Write `\$` for a literal dollar sign
 
 ### What can you do with it?
 

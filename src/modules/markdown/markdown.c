@@ -1,11 +1,3 @@
-/* markdown.c - Markdown -> HTML fragment renderer
- *
- * Supported: headings, paragraphs, **bold**, *italic*, ~~strike~~, `code`,
- * fenced code blocks, links, images (and image links), autolinks, ordered /
- * unordered / nested lists, task lists, blockquotes, horizontal rules, pipe
- * tables, HTML comments (dropped), backslash escapes. A safe subset of raw HTML
- * (allowlisted tags and attributes) passes through; the rest is escaped.
- */
 #define _GNU_SOURCE
 #include "markdown.h"
 #include "../platform/compat.h"
@@ -33,6 +25,31 @@ static long find_code_close(const char *s, size_t n, size_t from, size_t r) {
     return -1;
 }
 
+static size_t math_span(const char *s, size_t n, size_t i) {
+    size_t r = (i + 1 < n && s[i + 1] == '$') ? 2 : 1;
+    size_t j = i + r;
+    if (j >= n || (r == 1 && isspace((unsigned char)s[j]))) return 0;
+    for (; j < n; j++) {
+        if (s[j] == '\\') { j++; continue; }
+        if (s[j] == '`') return 0;
+        if (s[j] != '$') continue;
+        if (r == 2) {
+            if (j + 1 < n && s[j + 1] == '$') return j > i + 2 ? j + 2 - i : 0;
+            continue;
+        }
+        if (isspace((unsigned char)s[j - 1])) return 0;
+        if (j + 1 < n && isdigit((unsigned char)s[j + 1])) return 0;
+        return j > i + 1 ? j + 1 - i : 0;
+    }
+    return 0;
+}
+
+static void emit_math(Buf *o, const char *s, size_t n, int display) {
+    buf_puts(o, display ? "<span class=\"math display\">" : "<span class=\"math inline\">");
+    esc_n(o, s, n);
+    buf_puts(o, "</span>");
+}
+
 static long match_bracket(const char *s, size_t n, size_t i) {
     int depth = 0;
     for (; i < n; i++) {
@@ -43,6 +60,10 @@ static long match_bracket(const char *s, size_t n, size_t i) {
             long cl = find_code_close(s, n, i + r, r);
             i = cl >= 0 ? (size_t)cl + r - 1 : i + r - 1;
             continue;
+        }
+        if (s[i] == '$') {
+            size_t m = math_span(s, n, i);
+            if (m) { i += m - 1; continue; }
         }
         if (s[i] == '[') depth++;
         else if (s[i] == ']' && --depth == 0) return (long)i;
@@ -69,6 +90,10 @@ static long find_closer(const char *s, size_t n, size_t from, char c, size_t r) 
             long cl = find_code_close(s, n, j + k, k);
             j = cl >= 0 ? (size_t)cl + k - 1 : j + k - 1;
             continue;
+        }
+        if (s[j] == '$') {
+            size_t m = math_span(s, n, j);
+            if (m) { j += m - 1; continue; }
         }
         if (s[j] == c) {
             size_t k = 0;
@@ -392,6 +417,14 @@ static void render_inline_core(Buf *o, const char *s, size_t n, int in_link) {
             break;
         }
 
+        case '$': {
+            size_t m = math_span(s, n, i);
+            size_t r = (i + 1 < n && s[i + 1] == '$') ? 2 : 1;
+            if (m) { emit_math(o, s + i + r, m - 2 * r, r == 2); i += m; }
+            else { buf_putn(o, s + i, r); i += r; }
+            break;
+        }
+
         case '!': {
             size_t nx;
             if (i + 1 < n && s[i + 1] == '[' && try_link(o, s, n, i + 1, 1, &nx)) { i = nx; break; }
@@ -659,6 +692,10 @@ static int split_cells(const char *line, const char **cs, size_t *cl, int max) {
     int nc = 0;
     const char *start = p;
     for (const char *q = p;; q++) {
+        if (q < end && *q == '$' && (q == p || q[-1] != '\\')) {
+            size_t m = math_span(q, (size_t)(end - q), 0);   /* $|x|$ is one cell */
+            if (m) { q += m - 1; continue; }
+        }
         if (q == end || (*q == '|' && (q == p || q[-1] != '\\'))) {
             if (nc < max) {
                 const char *a = start, *b = q;
@@ -690,6 +727,20 @@ static void put_align(Buf *o, int a) {
     else if (a == 4) buf_puts(o, " style=\"text-align:right\"");
 }
 
+/* A $$ block starting at line i: returns the line that closes it, or -1. */
+static int math_block_end(const Lines *L, int i) {
+    if (indent_of(L->v[i]) > 3) return -1;
+    const char *p = skip_ws(L->v[i]);
+    if (p[0] != '$' || p[1] != '$') return -1;
+    p += 2;
+    for (int j = i; j < L->n; j++, p = j < L->n ? L->v[j] : "") {
+        if (is_blank(p) && j > i) return -1;
+        const char *d = strstr(p, "$$");
+        if (d) return is_blank(d + 2) ? j : -1;
+    }
+    return -1;
+}
+
 static void render_blocks(Buf *o, Lines *L, int tight, int depth);
 
 static void render_blocks(Buf *o, Lines *L, int tight, int depth) {
@@ -708,7 +759,10 @@ static void render_blocks(Buf *o, Lines *L, int tight, int depth) {
             info = skip_ws(info);
             size_t ll = 0;
             while (info[ll] && !isspace((unsigned char)info[ll])) ll++;
-            if (ll) {
+            int math = is_name(info, ll, "math");
+            if (math) {
+                buf_puts(o, "<div class=\"math display\">");
+            } else if (ll) {
                 buf_puts(o, "<pre><code class=\"language-");
                 esc_n(o, info, ll);
                 buf_puts(o, "\">");
@@ -721,11 +775,27 @@ static void render_blocks(Buf *o, Lines *L, int tight, int depth) {
                 esc_n(o, code, strlen(code));
                 buf_putc(o, '\n');
             }
-            buf_puts(o, "</code></pre>\n");
+            buf_puts(o, math ? "</div>\n" : "</code></pre>\n");
             i = j < n ? j + 1 : j;
             continue;
         }
         
+        int mend = math_block_end(L, i);
+        if (mend >= 0) {
+            Buf tex = {0};
+            for (int j = i; j <= mend; j++) {
+                buf_puts(&tex, j == i ? skip_ws(L->v[j]) + 2 : L->v[j]);
+                buf_putc(&tex, '\n');
+            }
+            while (tex.len && isspace((unsigned char)tex.d[tex.len - 1])) tex.len--;
+            buf_puts(o, "<div class=\"math display\">");
+            esc_n(o, tex.d, tex.len - 2);                    /* drop closing $$ */
+            buf_puts(o, "</div>\n");
+            free(tex.d);
+            i = mend + 1;
+            continue;
+        }
+
         if (strncmp(skip_ws(l), "<!--", 4) == 0) {
             int j = i;
             while (j < n && !strstr(L->v[j], "-->")) j++;
@@ -938,7 +1008,7 @@ static void render_blocks(Buf *o, Lines *L, int tight, int depth) {
 
         Buf pb = {0};
         int j = i;
-        while (j < n && !is_blank(L->v[j]) && (j == i || !starts_block(L->v[j]))) {
+        while (j < n && !is_blank(L->v[j]) && (j == i || (!starts_block(L->v[j]) && math_block_end(L, j) < 0))) {
             if (j > i) buf_putc(&pb, '\n');
             buf_puts(&pb, skip_ws(L->v[j]));
             j++;
